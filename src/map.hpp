@@ -18,205 +18,430 @@ template<
    class Compare = std::less <Key>
    > class map {
   public:
-   /**
-  * the internal type of data.
-  * it should have a default constructor, a copy constructor.
-  * You can use sjtu::map as value_type by typedef.
-    */
    typedef pair<const Key, T> value_type;
-   /**
-  * see BidirectionalIterator at CppReference for help.
-  *
-  * if there is anything wrong throw invalid_iterator.
-  *     like it = map.begin(); --it;
-  *       or it = map.end(); ++end();
-    */
+
+  private:
+   struct node {
+      node *left, *right, *parent;
+      int height;
+      value_type *data;
+      node() : left(nullptr), right(nullptr), parent(nullptr), height(1), data(nullptr) {}
+   };
+
+   Compare cmp;
+   node *tail;
+   size_t sz;
+
+   node *new_node(const value_type &val) {
+      node *n = new node;
+      n->data = new value_type(val);
+      return n;
+   }
+
+   void delete_node(node *n) {
+      delete n->data;
+      delete n;
+   }
+
+   int height_of(node *x) const { return x == nullptr ? 0 : x->height; }
+
+   void update(node *x) {
+      int hl = height_of(x->left), hr = height_of(x->right);
+      x->height = (hl > hr ? hl : hr) + 1;
+   }
+
+   node *rotate_left(node *x) {
+      node *y = x->right;
+      x->right = y->left;
+      if (y->left != nullptr) y->left->parent = x;
+      y->left = x;
+      y->parent = x->parent;
+      x->parent = y;
+      update(x);
+      update(y);
+      return y;
+   }
+
+   node *rotate_right(node *x) {
+      node *y = x->left;
+      x->left = y->right;
+      if (y->right != nullptr) y->right->parent = x;
+      y->right = x;
+      y->parent = x->parent;
+      x->parent = y;
+      update(x);
+      update(y);
+      return y;
+   }
+
+   node *balance(node *x) {
+      int bf = height_of(x->left) - height_of(x->right);
+      if (bf > 1) {
+         if (height_of(x->left->left) < height_of(x->left->right)) {
+            x->left = rotate_left(x->left);
+         }
+         return rotate_right(x);
+      }
+      if (bf < -1) {
+         if (height_of(x->right->right) < height_of(x->right->left)) {
+            x->right = rotate_right(x->right);
+         }
+         return rotate_left(x);
+      }
+      return x;
+   }
+
+   node *insert_rec(node *cur, node *nn) {
+      if (cur == nullptr) return nn;
+      if (cmp(nn->data->first, cur->data->first)) {
+         cur->left = insert_rec(cur->left, nn);
+         cur->left->parent = cur;
+      } else {
+         cur->right = insert_rec(cur->right, nn);
+         cur->right->parent = cur;
+      }
+      update(cur);
+      return balance(cur);
+   }
+
+   node *erase_rec(node *cur, node *target) {
+      if (cur == nullptr) return nullptr;
+      if (cur == target) {
+         if (target->left == nullptr) return target->right;
+         if (target->right == nullptr) return target->left;
+         node *succ = target->right;
+         while (succ->left != nullptr) succ = succ->left;
+         target->right = erase_rec(target->right, succ);
+         if (target->right != nullptr) target->right->parent = target;
+         succ->left = target->left;
+         if (succ->left != nullptr) succ->left->parent = succ;
+         succ->right = target->right;
+         if (succ->right != nullptr) succ->right->parent = succ;
+         update(succ);
+         return balance(succ);
+      }
+      if (cmp(target->data->first, cur->data->first)) {
+         cur->left = erase_rec(cur->left, target);
+         if (cur->left != nullptr) cur->left->parent = cur;
+      } else {
+         cur->right = erase_rec(cur->right, target);
+         if (cur->right != nullptr) cur->right->parent = cur;
+      }
+      update(cur);
+      return balance(cur);
+   }
+
+   node *clone_rec(node *src) {
+      if (src == nullptr) return nullptr;
+      node *n = new_node(*(src->data));
+      n->left = clone_rec(src->left);
+      if (n->left != nullptr) n->left->parent = n;
+      n->right = clone_rec(src->right);
+      if (n->right != nullptr) n->right->parent = n;
+      update(n);
+      return n;
+   }
+
+   void destroy_rec(node *cur) {
+      if (cur == nullptr) return;
+      destroy_rec(cur->left);
+      destroy_rec(cur->right);
+      delete_node(cur);
+   }
+
+   node *find_node(const Key &key) const {
+      node *cur = tail->left;
+      while (cur != nullptr) {
+         if (cmp(key, cur->data->first)) cur = cur->left;
+         else if (cmp(cur->data->first, key)) cur = cur->right;
+         else return cur;
+      }
+      return nullptr;
+   }
+
+  public:
    class const_iterator;
    class iterator {
+      friend class const_iterator;
+      friend class map;
       private:
-       /**
-    * TODO add data members
-    *   just add whatever you want.
-        */
+       const map *mp;
+       node *ptr;
+       iterator(const map *m, node *p) : mp(m), ptr(p) {}
       public:
-       iterator() {
-           // TODO
+       iterator() : mp(nullptr), ptr(nullptr) {}
+
+       iterator(const iterator &other) : mp(other.mp), ptr(other.ptr) {}
+
+       iterator &operator=(const iterator &other) {
+          if (this == &other) return *this;
+          mp = other.mp;
+          ptr = other.ptr;
+          return *this;
        }
 
-       iterator(const iterator &other) {
-           // TODO
+       iterator operator++(int) {
+          iterator tmp(*this);
+          ++(*this);
+          return tmp;
        }
 
-       /**
-    * TODO iter++
-        */
-       iterator operator++(int) {}
+       iterator &operator++() {
+          if (ptr == mp->tail) throw invalid_iterator();
+          if (ptr->right != nullptr) {
+             ptr = ptr->right;
+             while (ptr->left != nullptr) ptr = ptr->left;
+          } else {
+             while (ptr->parent != mp->tail && ptr == ptr->parent->right) {
+                ptr = ptr->parent;
+             }
+             ptr = ptr->parent;
+          }
+          return *this;
+       }
 
-       /**
-    * TODO ++iter
-        */
-       iterator &operator++() {}
+       iterator operator--(int) {
+          iterator tmp(*this);
+          --(*this);
+          return tmp;
+       }
 
-       /**
-    * TODO iter--
-        */
-       iterator operator--(int) {}
+       iterator &operator--() {
+          if (ptr == mp->tail) {
+             if (mp->tail->left == nullptr) throw invalid_iterator();
+             ptr = mp->tail->left;
+             while (ptr->right != nullptr) ptr = ptr->right;
+             return *this;
+          }
+          if (ptr->left != nullptr) {
+             ptr = ptr->left;
+             while (ptr->right != nullptr) ptr = ptr->right;
+             return *this;
+          }
+          while (ptr->parent != mp->tail && ptr == ptr->parent->left) {
+             ptr = ptr->parent;
+          }
+          if (ptr->parent == mp->tail) throw invalid_iterator();
+          ptr = ptr->parent;
+          return *this;
+       }
 
-       /**
-    * TODO --iter
-        */
-       iterator &operator--() {}
+       value_type &operator*() const { return *(ptr->data); }
 
-       /**
-    * a operator to check whether two iterators are same (pointing to the same memory).
-        */
-       value_type &operator*() const {}
+       bool operator==(const iterator &rhs) const { return mp == rhs.mp && ptr == rhs.ptr; }
 
-       bool operator==(const iterator &rhs) const {}
+       bool operator==(const const_iterator &rhs) const;
 
-       bool operator==(const const_iterator &rhs) const {}
+       bool operator!=(const iterator &rhs) const { return !(*this == rhs); }
 
-       /**
-    * some other operator for iterator.
-        */
-       bool operator!=(const iterator &rhs) const {}
+       bool operator!=(const const_iterator &rhs) const { return !(*this == rhs); }
 
-       bool operator!=(const const_iterator &rhs) const {}
-
-       /**
-    * for the support of it->first.
-    * See <http://kelvinh.github.io/blog/2013/11/20/overloading-of-member-access-operator-dash-greater-than-symbol-in-cpp/> for help.
-        */
-       value_type *operator->() const
-           noexcept {}
+       value_type *operator->() const { return ptr->data; }
    };
+
    class const_iterator {
-       // it should has similar member method as iterator.
-       //  and it should be able to construct from an iterator.
+       friend class iterator;
+       friend class map;
       private:
-       // data members.
+       const map *mp;
+       node *ptr;
+       const_iterator(const map *m, node *p) : mp(m), ptr(p) {}
       public:
-       const_iterator() {
-           // TODO
+       const_iterator() : mp(nullptr), ptr(nullptr) {}
+
+       const_iterator(const const_iterator &other) : mp(other.mp), ptr(other.ptr) {}
+
+       const_iterator(const iterator &other) : mp(other.mp), ptr(other.ptr) {}
+
+       const_iterator &operator=(const const_iterator &other) {
+          if (this == &other) return *this;
+          mp = other.mp;
+          ptr = other.ptr;
+          return *this;
        }
 
-       const_iterator(const const_iterator &other) {
-           // TODO
+       const_iterator &operator=(const iterator &other) {
+          mp = other.mp;
+          ptr = other.ptr;
+          return *this;
        }
 
-       const_iterator(const iterator &other) {
-           // TODO
+       const_iterator operator++(int) {
+          const_iterator tmp(*this);
+          ++(*this);
+          return tmp;
        }
-       // And other methods in iterator.
-       // And other methods in iterator.
-       // And other methods in iterator.
+
+       const_iterator &operator++() {
+          if (ptr == mp->tail) throw invalid_iterator();
+          if (ptr->right != nullptr) {
+             ptr = ptr->right;
+             while (ptr->left != nullptr) ptr = ptr->left;
+          } else {
+             while (ptr->parent != mp->tail && ptr == ptr->parent->right) {
+                ptr = ptr->parent;
+             }
+             ptr = ptr->parent;
+          }
+          return *this;
+       }
+
+       const_iterator operator--(int) {
+          const_iterator tmp(*this);
+          --(*this);
+          return tmp;
+       }
+
+       const_iterator &operator--() {
+          if (ptr == mp->tail) {
+             if (mp->tail->left == nullptr) throw invalid_iterator();
+             ptr = mp->tail->left;
+             while (ptr->right != nullptr) ptr = ptr->right;
+             return *this;
+          }
+          if (ptr->left != nullptr) {
+             ptr = ptr->left;
+             while (ptr->right != nullptr) ptr = ptr->right;
+             return *this;
+          }
+          while (ptr->parent != mp->tail && ptr == ptr->parent->left) {
+             ptr = ptr->parent;
+          }
+          if (ptr->parent == mp->tail) throw invalid_iterator();
+          ptr = ptr->parent;
+          return *this;
+       }
+
+       const value_type &operator*() const { return *(ptr->data); }
+
+       bool operator==(const const_iterator &rhs) const { return mp == rhs.mp && ptr == rhs.ptr; }
+
+       bool operator==(const iterator &rhs) const { return mp == rhs.mp && ptr == rhs.ptr; }
+
+       bool operator!=(const const_iterator &rhs) const { return !(*this == rhs); }
+
+       bool operator!=(const iterator &rhs) const { return !(*this == rhs); }
+
+       const value_type *operator->() const { return ptr->data; }
    };
 
-   /**
-  * TODO two constructors
-    */
-   map() {}
+   map() : cmp(), tail(new node), sz(0) {}
 
-   map(const map &other) {}
+   map(const map &other) : cmp(other.cmp), tail(new node), sz(other.sz) {
+      node *r = clone_rec(other.tail->left);
+      tail->left = r;
+      if (r != nullptr) r->parent = tail;
+   }
 
-   /**
-  * TODO assignment operator
-    */
-   map &operator=(const map &other) {}
+   map &operator=(const map &other) {
+      if (this == &other) return *this;
+      node *r = clone_rec(other.tail->left);
+      destroy_rec(tail->left);
+      tail->left = r;
+      if (r != nullptr) r->parent = tail;
+      sz = other.sz;
+      cmp = other.cmp;
+      return *this;
+   }
 
-   /**
-  * TODO Destructors
-    */
-   ~map() {}
+   ~map() {
+      destroy_rec(tail->left);
+      delete tail;
+   }
 
-   /**
-  * TODO
-  * access specified element with bounds checking
-  * Returns a reference to the mapped value of the element with key equivalent to key.
-  * If no such element exists, an exception of type `index_out_of_bound'
-    */
-   T &at(const Key &key) {}
+   T &at(const Key &key) {
+      node *r = find_node(key);
+      if (r == nullptr) throw index_out_of_bound();
+      return r->data->second;
+   }
 
-   const T &at(const Key &key) const {}
+   const T &at(const Key &key) const {
+      node *r = find_node(key);
+      if (r == nullptr) throw index_out_of_bound();
+      return r->data->second;
+   }
 
-   /**
-  * TODO
-  * access specified element
-  * Returns a reference to the value that is mapped to a key equivalent to key,
-  *   performing an insertion if such key does not already exist.
-    */
-   T &operator[](const Key &key) {}
+   T &operator[](const Key &key) {
+      node *r = find_node(key);
+      if (r != nullptr) return r->data->second;
+      node *nn = new node;
+      nn->data = new value_type(key, T());
+      tail->left = insert_rec(tail->left, nn);
+      tail->left->parent = tail;
+      ++sz;
+      return nn->data->second;
+   }
 
-   /**
-  * behave like at() throw index_out_of_bound if such key does not exist.
-    */
-   const T &operator[](const Key &key) const {}
+   const T &operator[](const Key &key) const {
+      return at(key);
+   }
 
-   /**
-  * return a iterator to the beginning
-    */
-   iterator begin() {}
+   iterator begin() {
+      node *r = tail->left;
+      if (r == nullptr) return iterator(this, tail);
+      while (r->left != nullptr) r = r->left;
+      return iterator(this, r);
+   }
 
-   const_iterator cbegin() const {}
+   const_iterator cbegin() const {
+      node *r = tail->left;
+      if (r == nullptr) return const_iterator(this, tail);
+      while (r->left != nullptr) r = r->left;
+      return const_iterator(this, r);
+   }
 
-   /**
-  * return a iterator to the end
-  * in fact, it returns past-the-end.
-    */
-   iterator end() {}
+   iterator end() { return iterator(this, tail); }
 
-   const_iterator cend() const {}
+   const_iterator cend() const { return const_iterator(this, tail); }
 
-   /**
-  * checks whether the container is empty
-  * return true if empty, otherwise false.
-    */
-   bool empty() const {}
+   bool empty() const { return sz == 0; }
 
-   /**
-  * returns the number of elements.
-    */
-   size_t size() const {}
+   size_t size() const { return sz; }
 
-   /**
-  * clears the contents
-    */
-   void clear() {}
+   void clear() {
+      destroy_rec(tail->left);
+      tail->left = nullptr;
+      sz = 0;
+   }
 
-   /**
-  * insert an element.
-  * return a pair, the first of the pair is
-  *   the iterator to the new element (or the element that prevented the insertion),
-  *   the second one is true if insert successfully, or false.
-    */
-   pair<iterator, bool> insert(const value_type &value) {}
+   pair<iterator, bool> insert(const value_type &value) {
+      node *r = find_node(value.first);
+      if (r != nullptr) return pair<iterator, bool>(iterator(this, r), false);
+      node *nn = new node;
+      nn->data = new value_type(value);
+      tail->left = insert_rec(tail->left, nn);
+      tail->left->parent = tail;
+      ++sz;
+      return pair<iterator, bool>(iterator(this, nn), true);
+   }
 
-   /**
-  * erase the element at pos.
-  *
-  * throw if pos pointed to a bad element (pos == this->end() || pos points an element out of this)
-    */
-   void erase(iterator pos) {}
+   void erase(iterator pos) {
+      if (pos.mp != this || pos.ptr == tail) throw invalid_iterator();
+      tail->left = erase_rec(tail->left, pos.ptr);
+      if (tail->left != nullptr) tail->left->parent = tail;
+      --sz;
+      delete_node(pos.ptr);
+   }
 
-   /**
-  * Returns the number of elements with key
-  *   that compares equivalent to the specified argument,
-  *   which is either 1 or 0
-  *     since this container does not allow duplicates.
-  * The default method of check the equivalence is !(a < b || b > a)
-    */
-   size_t count(const Key &key) const {}
+   size_t count(const Key &key) const {
+      return find_node(key) == nullptr ? 0 : 1;
+   }
 
-   /**
-  * Finds an element with key equivalent to key.
-  * key value of the element to search for.
-  * Iterator to an element with key equivalent to key.
-  *   If no such element is found, past-the-end (see end()) iterator is returned.
-    */
-   iterator find(const Key &key) {}
+   iterator find(const Key &key) {
+      node *r = find_node(key);
+      return r == nullptr ? iterator(this, tail) : iterator(this, r);
+   }
 
-   const_iterator find(const Key &key) const {}
+   const_iterator find(const Key &key) const {
+      node *r = find_node(key);
+      return r == nullptr ? const_iterator(this, tail) : const_iterator(this, r);
+   }
 };
+
+template<class Key, class T, class Compare>
+inline bool map<Key, T, Compare>::iterator::operator==(const map<Key, T, Compare>::const_iterator &rhs) const {
+   return mp == rhs.mp && ptr == rhs.ptr;
+}
 
 }
 
